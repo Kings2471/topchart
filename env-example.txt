@@ -1,0 +1,8 @@
+# Database Configuration
+DATABASE_URL=postgresql://username:password@hostname/database
+
+# Paystack Configuration
+PAYSTACK_SECRET_KEY=sk_test_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+
+# Get your DATABASE_URL from: https://console.neon.tech
+# Get your PAYSTACK_SECRET_KEY from: https://dashboard.paystack.co/#/settings/developers
