@@ -35,6 +35,24 @@ export default function HistoryPage() {
   const [loading, setLoading] = useState(true)
   const [user, setUser] = useState<any>(null)
 
+  const loadTransactions = async () => {
+    if (!user) return
+    setLoading(true)
+    try {
+      const response = await fetch(`/api/transactions?userId=${user.id}`)
+      const result = await response.json()
+      if (result.success && result.transactions) {
+        setTransactions(result.transactions as Transaction[])
+      } else {
+        setTransactions([])
+      }
+    } catch (error) {
+      console.error('Failed to load transactions:', error)
+      setTransactions([])
+    }
+    setLoading(false)
+  }
+
   useEffect(() => {
     const loadUser = async () => {
       try {
@@ -53,24 +71,6 @@ export default function HistoryPage() {
       }
     }
 
-    const loadTransactions = async () => {
-      if (!user) return
-      setLoading(true)
-      try {
-        const response = await fetch(`/api/transactions?userId=${user.id}`)
-        const result = await response.json()
-        if (result.success && result.transactions) {
-          setTransactions(result.transactions as Transaction[])
-        } else {
-          setTransactions([])
-        }
-      } catch (error) {
-        console.error('Failed to load transactions:', error)
-        setTransactions([])
-      }
-      setLoading(false)
-    }
-    
     loadUser()
   }, [])
 

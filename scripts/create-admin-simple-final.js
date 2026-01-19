@@ -50,7 +50,7 @@ async function main() {
     const userId = '550e8400-e29b-41d4-a7b5-2c7f8b2c6';
     const now = new Date().toISOString();
     
-    await sql`
+    await sql.unsafe(`
       INSERT INTO users (
         id, email, phone, password_hash, first_name, last_name, 
         wallet_balance, is_verified, created_at
@@ -66,7 +66,7 @@ async function main() {
         '${now}'
       )
       RETURNING id, email, first_name, last_name, is_verified
-    `;
+    `);
     
     console.log('✅ Admin account created successfully!');
     console.log('📧 Email: najeebiddrisu79@gmail.com');
@@ -89,4 +89,8 @@ main().then(() => {
   console.log('   Login with:');
   console.log('     Email: najeebiddrisu79@gmail.com');
   console.log('     Password: Gold4me.471@1761');
-}
+  process.exit(0);
+}).catch((error) => {
+  console.error('💥 Admin account creation failed:', error);
+  process.exit(1);
+});
