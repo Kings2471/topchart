@@ -5,7 +5,7 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get("userId");
-    
+
     if (!userId) {
       return NextResponse.json(
         { success: false, error: "User ID is required" },
@@ -13,19 +13,34 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const result = await sql`
+    const raw = await sql`
       SELECT 
-        id, type, amount, status, description, reference, 
-        network, phone_number, data_plan, payment_method,
-        metadata, created_at
+        id,
+        "type",
+        amount,
+        "status",
+        "reference",
+        "metadata",
+        "createdAt"
       FROM transactions 
-      WHERE user_id = ${userId}
-      ORDER BY created_at DESC
+      WHERE "userId" = ${userId}
+      ORDER BY "createdAt" DESC
       LIMIT 50
     `;
 
+    const transactions = (raw as any[]).map((row) => ({
+      id: row.id,
+      type: String(row.type || "").toLowerCase(),
+      amount: Number(row.amount ?? 0),
+      status: String(row.status || "").toLowerCase(),
+      description: row.metadata?.description ?? "",
+      reference: row.reference,
+      metadata: row.metadata ?? null,
+      created_at: row.createdAt,
+    }));
+
     return NextResponse.json(
-      { success: true, transactions: result }
+      { success: true, transactions }
     );
   } catch (error) {
     console.error("Get transactions error:", error);

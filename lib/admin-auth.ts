@@ -29,14 +29,53 @@ export async function requireAdmin(): Promise<AdminAuthResult> {
       return { ok: false, status: 401, error: "Unauthorized" };
     }
 
-    // Get session with user data
-    let sessions = await sql`
-      SELECT s.user_id, u.email, u.first_name, u.last_name, u.role
+    const fetchFromAuthSessions = () => sql`
+      SELECT
+        COALESCE(to_jsonb(s)->>'user_id', to_jsonb(s)->>'userId') AS user_id,
+        COALESCE(to_jsonb(u)->>'email', '') AS email,
+        COALESCE(to_jsonb(u)->>'first_name', to_jsonb(u)->>'firstName', '') AS first_name,
+        COALESCE(to_jsonb(u)->>'last_name', to_jsonb(u)->>'lastName', '') AS last_name,
+        COALESCE(to_jsonb(u)->>'role', 'USER') AS role
       FROM auth_sessions s
-      JOIN users u ON s.user_id::text = u.id::text
-      WHERE s.token::text = ${sessionToken} AND s.expires_at > NOW()
+      JOIN users u ON u.id::text = COALESCE(to_jsonb(s)->>'user_id', to_jsonb(s)->>'userId')
+      WHERE COALESCE(to_jsonb(s)->>'token', '') = ${sessionToken}
+        AND COALESCE(
+          (to_jsonb(s)->>'expires_at')::timestamptz,
+          (to_jsonb(s)->>'expiresAt')::timestamptz
+        ) > NOW()
       LIMIT 1
     `;
+
+    const fetchFromSessions = () => sql`
+      SELECT
+        COALESCE(to_jsonb(s)->>'user_id', to_jsonb(s)->>'userId') AS user_id,
+        COALESCE(to_jsonb(u)->>'email', '') AS email,
+        COALESCE(to_jsonb(u)->>'first_name', to_jsonb(u)->>'firstName', '') AS first_name,
+        COALESCE(to_jsonb(u)->>'last_name', to_jsonb(u)->>'lastName', '') AS last_name,
+        COALESCE(to_jsonb(u)->>'role', 'USER') AS role
+      FROM sessions s
+      JOIN users u ON u.id::text = COALESCE(to_jsonb(s)->>'user_id', to_jsonb(s)->>'userId')
+      WHERE COALESCE(to_jsonb(s)->>'token', '') = ${sessionToken}
+        AND COALESCE(
+          (to_jsonb(s)->>'expires_at')::timestamptz,
+          (to_jsonb(s)->>'expiresAt')::timestamptz
+        ) > NOW()
+      LIMIT 1
+    `;
+
+    let sessions: any[] = [];
+    try {
+      sessions = await fetchFromAuthSessions();
+    } catch {
+      sessions = [];
+    }
+    if (sessions.length === 0) {
+      try {
+        sessions = await fetchFromSessions();
+      } catch {
+        sessions = [];
+      }
+    }
 
     if (sessions.length === 0) {
       return { ok: false, status: 401, error: "Session expired" };

@@ -1,10 +1,9 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import Link from "next/link"
 import { useSearchParams, useRouter } from "next/navigation"
 import { useAuth } from "@/lib/auth-context"
-import { getTransactions } from "@/lib/actions/transactions"
 import { formatCurrency } from "@/lib/networks"
 import { WalletCard } from "@/components/wallet-card"
 import { FundWalletModal } from "@/components/fund-wallet-modal"
@@ -58,11 +57,39 @@ export default function DashboardPage() {
   const { user, refreshUser } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
-  const [transactions, setTransactions] = useState<Transaction[]>([])
   const [loading, setLoading] = useState(true)
   const [showFundModal, setShowFundModal] = useState(false)
   const [pendingReference, setPendingReference] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const [dashboardData, setDashboardData] = useState<{
+    totals: {
+      totalDeposits: number
+      totalSpend: number
+      airtimeSpend: number
+      dataSpend: number
+      successfulCount: number
+      totalCount: number
+    }
+    recentTransactions: Transaction[]
+    beneficiaries: Array<{
+      phone_number: string
+      network: string | null
+      created_at: string
+    }>
+    processingPurchases: Transaction[]
+  }>({
+    totals: {
+      totalDeposits: 0,
+      totalSpend: 0,
+      airtimeSpend: 0,
+      dataSpend: 0,
+      successfulCount: 0,
+      totalCount: 0,
+    },
+    recentTransactions: [],
+    beneficiaries: [],
+    processingPurchases: [],
+  })
 
   // Handle payment callback from Paystack
   useEffect(() => {
@@ -83,50 +110,68 @@ export default function DashboardPage() {
     if (!open) {
       setPendingReference(null)
       // Refresh transactions after modal closes
-      loadTransactions()
+      loadDashboardData()
       refreshUser()
     }
   }
 
-  const loadTransactions = async () => {
+  const loadDashboardData = useCallback(async () => {
     if (!user) return
     setLoading(true)
-    const result = await getTransactions(undefined, 50)
-    setTransactions((result || []) as Transaction[])
+    const res = await fetch("/api/dashboard", { credentials: "include", cache: "no-store" })
+    const json = await res.json()
+    if (json?.success && json?.data) {
+      const result = json.data
+      setDashboardData({
+        totals: result.totals,
+        recentTransactions: (result.recentTransactions || []) as Transaction[],
+        beneficiaries: result.beneficiaries || [],
+        processingPurchases: (result.processingPurchases || []) as Transaction[],
+      })
+    }
     setLoading(false)
-  }
-
-  useEffect(() => {
-    loadTransactions()
   }, [user])
 
-  const recentTransactions = transactions.slice(0, 5)
+  useEffect(() => {
+    loadDashboardData()
+  }, [user, loadDashboardData])
 
-  const successful = transactions.filter((t) => t.status === "success")
-  const totalDeposits = successful
-    .filter((t) => t.type === "deposit")
-    .reduce((sum, t) => sum + Number(t.amount || 0), 0)
-  const totalSpend = successful
-    .filter((t) => t.type === "airtime" || t.type === "data")
-    .reduce((sum, t) => sum + Number(t.amount || 0), 0)
-  const airtimeSpend = successful
-    .filter((t) => t.type === "airtime")
-    .reduce((sum, t) => sum + Number(t.amount || 0), 0)
-  const dataSpend = successful
-    .filter((t) => t.type === "data")
-    .reduce((sum, t) => sum + Number(t.amount || 0), 0)
+  // Refetch on tab focus for real-time stats
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        loadDashboardData()
+      }
+    }
+    document.addEventListener("visibilitychange", handleVisibility)
+    return () => document.removeEventListener("visibilitychange", handleVisibility)
+  }, [loadDashboardData])
+
+  // Poll periodically for real-time DB updates
+  useEffect(() => {
+    if (!user) return
+    const id = window.setInterval(() => {
+      loadDashboardData()
+    }, 8000)
+    return () => window.clearInterval(id)
+  }, [user, loadDashboardData])
+
+  const recentTransactions = dashboardData.recentTransactions
+  const {
+    totalDeposits,
+    totalSpend,
+    airtimeSpend,
+    dataSpend,
+    successfulCount,
+    totalCount,
+  } = dashboardData.totals
 
   const spendTotal = airtimeSpend + dataSpend
   const airtimePct = spendTotal > 0 ? Math.round((airtimeSpend / spendTotal) * 100) : 0
   const dataPct = spendTotal > 0 ? Math.round((dataSpend / spendTotal) * 100) : 0
 
-  const beneficiaries = Array.from(
-    new Map(
-      transactions
-        .filter((t) => (t.type === "airtime" || t.type === "data") && t.phone_number)
-        .map((t) => [t.phone_number as string, t])
-    ).values()
-  ).slice(0, 4)
+  const beneficiaries = dashboardData.beneficiaries
+  const processingPurchases = dashboardData.processingPurchases
 
   const referralCode = user ? `Topchart-${user.id.slice(0, 8).toUpperCase()}` : "Topchart-XXXXXX"
   const referralText = `Join me on Topchart Ghana. Use my code ${referralCode} when you sign up!`
@@ -144,6 +189,13 @@ export default function DashboardPage() {
         </div>
 
         <div className="animate-in fade-in slide-in-from-bottom-4 duration-700 delay-200">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="sr-only">Wallet</h2>
+            <div />
+            <Button variant="outline" size="sm" onClick={loadDashboardData}>
+              Refresh stats
+            </Button>
+          </div>
           <WalletCard />
         </div>
 
@@ -197,8 +249,8 @@ export default function DashboardPage() {
                   <ArrowDownRight className="h-4 w-4" />
                 </div>
               </div>
-              <p className="mt-2 text-2xl font-bold">{successful.length}</p>
-              <p className="mt-1 text-xs text-muted-foreground">Last {transactions.length} loaded</p>
+              <p className="mt-2 text-2xl font-bold">{successfulCount}</p>
+              <p className="mt-1 text-xs text-muted-foreground">Last {totalCount} loaded</p>
             </CardContent>
           </Card>
         </div>
@@ -233,7 +285,57 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Feature 3: Beneficiaries */}
+        {/* Feature 3: Processing airtime & data */}
+        <Card className="animate-in fade-in slide-in-from-bottom-4 duration-700 delay-550">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-lg">Processing airtime & data</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {processingPurchases.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No airtime or data purchases are currently being processed.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {processingPurchases.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="flex items-center justify-between rounded-lg border border-border p-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-8 h-8 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center">
+                        {tx.type === "airtime" ? (
+                          <Phone className="w-4 h-4" />
+                        ) : (
+                          <Wifi className="w-4 h-4" />
+                        )}
+                      </div>
+                      <div>
+                        <p className="text-sm font-semibold text-foreground">
+                          {tx.description || (tx.type === "airtime" ? "Airtime purchase" : "Data purchase")}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {new Date(tx.created_at).toLocaleDateString("en-GH", {
+                            day: "numeric",
+                            month: "short",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <p className="text-sm font-semibold">{formatCurrency(tx.amount)}</p>
+                      <p className="text-xs text-amber-600 capitalize">processing</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Feature 4: Beneficiaries */}
         <Card className="animate-in fade-in slide-in-from-bottom-4 duration-700 delay-600">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
             <CardTitle className="text-lg">Recent beneficiaries</CardTitle>
@@ -282,7 +384,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Feature 4: Referral */}
+        {/* Feature 5: Referral */}
         <Card className="animate-in fade-in slide-in-from-bottom-4 duration-700 delay-700">
           <CardHeader className="pb-2">
             <CardTitle className="text-lg">Refer & earn</CardTitle>
@@ -317,7 +419,7 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
 
-        {/* Feature 5: Security tip */}
+        {/* Feature 6: Security tip */}
         <Card className="animate-in fade-in slide-in-from-bottom-4 duration-700 delay-800">
           <CardHeader className="pb-2">
             <CardTitle className="text-lg">Security</CardTitle>
@@ -398,6 +500,7 @@ export default function DashboardPage() {
                           {tx.description}
                         </p>
                         <p className="text-xs text-muted-foreground">
+                          {tx.type.charAt(0).toUpperCase() + tx.type.slice(1)} ·{" "}
                           {new Date(tx.created_at).toLocaleDateString("en-GH", {
                             day: "numeric",
                             month: "short",

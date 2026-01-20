@@ -34,9 +34,12 @@ export async function POST(request: NextRequest) {
       
       return response;
     } else {
+      // Return 200 with success: false so the client
+      // can handle validation/auth errors without
+      // triggering browser-level 400 errors.
       return NextResponse.json(
         { success: false, error: result.error || "Login failed" },
-        { status: 400 }
+        { status: 200 }
       );
     }
   } catch (error) {

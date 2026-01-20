@@ -18,12 +18,14 @@ import {
 import { AlertCircle, CheckCircle2, Loader2, Phone, ArrowLeft, Wifi } from "lucide-react"
 import Link from "next/link"
 import { cn } from "@/lib/utils"
+import { useAuth } from "@/lib/auth-context"
 
 type Step = "form" | "confirm" | "processing" | "success" | "failed"
 type PlanType = "daily" | "weekly" | "monthly" | "mega"
 
 export default function DataPage() {
   const router = useRouter()
+  const { user: authUser, refreshUser } = useAuth()
   const [selectedNetwork, setSelectedNetwork] = useState<Network | null>(null)
   const [selectedPlan, setSelectedPlan] = useState<DataPlan | null>(null)
   const [phone, setPhone] = useState("")
@@ -33,23 +35,8 @@ export default function DataPage() {
   const [user, setUser] = useState<any>(null)
 
   useEffect(() => {
-    async function loadUser() {
-      try {
-        const response = await fetch('/api/auth/me')
-        const result = await response.json()
-        if (result.success) {
-          setUser(result.user)
-        } else {
-          setUser(null)
-        }
-      } catch (error) {
-        console.error('Failed to load user:', error)
-        setUser(null)
-      }
-    }
-    
-    loadUser()
-  }, [])
+    setUser(authUser)
+  }, [authUser])
 
   useEffect(() => {
     if (phone.length >= 4) {
@@ -120,12 +107,7 @@ export default function DataPage() {
       
       if (result.success) {
         setStep("success")
-        // Refresh user data to get updated balance
-        const userResponse = await fetch('/api/auth/me')
-        const userResult = await userResponse.json()
-        if (userResult.success) {
-          setUser(userResult.user)
-        }
+        await refreshUser()
       } else {
         setStep("failed")
         setError(result.error || "Purchase failed")

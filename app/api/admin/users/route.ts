@@ -1,55 +1,116 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
+import { requireAdmin } from "@/lib/admin-auth";
 import { sql } from "@/lib/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function clampInt(value: string | null, def: number, min: number, max: number) {
+  const n = value == null ? def : Number.parseInt(value, 10);
+  if (!Number.isFinite(n)) return def;
+  return Math.max(min, Math.min(max, n));
+}
+
 export async function GET(request: NextRequest) {
   try {
     // Check if user is admin
-    const cookieStore = await cookies();
-    const sessionToken = cookieStore.get("session_token")?.value;
-
-    if (!sessionToken) {
+    const admin = await requireAdmin();
+    if (!admin.ok) {
       return NextResponse.json(
-        { success: false, error: "Unauthorized" },
-        { status: 401 }
+        { success: false, error: admin.error },
+        { status: admin.status }
       );
     }
 
-    // Get session with user data
-    const sessions = await sql`
-      SELECT s.user_id, u.email, u.first_name, u.last_name
-      FROM auth_sessions s
-      JOIN users u ON s.user_id::text = u.id::text
-      WHERE s.token::text = ${sessionToken} AND s.expires_at > NOW()
+    const url = new URL(request.url);
+    const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+    const recentDays = clampInt(url.searchParams.get("recentDays"), 0, 0, 3650);
+
+    const rawRows = await sql`
+      SELECT to_jsonb(u) AS data
+      FROM users u
     `;
 
-    if (sessions.length === 0) {
-      return NextResponse.json(
-        { success: false, error: "Session expired" },
-        { status: 401 }
-      );
-    }
+    const usersArray = Array.isArray(rawRows) ? rawRows.map((row: any) => row.data) : [];
 
-    const user = sessions[0];
+    const readString = (raw: any, keys: string[]) => {
+      for (const key of keys) {
+        const value = raw?.[key];
+        if (value !== null && value !== undefined) return String(value);
+      }
+      return "";
+    };
 
-    // Simple admin check (in production, use proper role-based access)
-    if (!user.email.includes('admin')) {
-      return NextResponse.json(
-        { success: false, error: "Access denied" },
-        { status: 403 }
-      );
-    }
+    const readNumber = (raw: any, keys: string[], fallback = 0) => {
+      for (const key of keys) {
+        const value = raw?.[key];
+        if (value !== null && value !== undefined && value !== "") return Number(value);
+      }
+      return fallback;
+    };
+
+    const readBoolean = (raw: any, keys: string[], fallback = false) => {
+      for (const key of keys) {
+        const value = raw?.[key];
+        if (value === null || value === undefined || value === "") continue;
+        if (typeof value === "boolean") return value;
+        if (typeof value === "number") return value === 1;
+        return String(value).toLowerCase() === "true";
+      }
+      return fallback;
+    };
+
+    const readDate = (raw: any, keys: string[]) => {
+      for (const key of keys) {
+        const value = raw?.[key];
+        if (value) return String(value);
+      }
+      return "";
+    };
+
+    const formattedUsers = usersArray.map((raw: any) => ({
+      id: String(raw?.id || ""),
+      email: readString(raw, ["email"]),
+      first_name: readString(raw, ["first_name", "firstName"]),
+      last_name: readString(raw, ["last_name", "lastName"]),
+      phone: readString(raw, ["phone", "phone_number", "phoneNumber"]),
+      wallet_balance: readNumber(raw, ["wallet_balance", "walletBalance"], 0),
+      is_verified: readBoolean(raw, ["is_verified", "isVerified"], false),
+      created_at: readDate(raw, ["created_at", "createdAt"]),
+      role: readString(raw, ["role"]) || "USER",
+    }));
+
+    const qLower = q.toLowerCase();
+    const filteredUsers = formattedUsers.filter((user) => {
+      if (qLower) {
+        const haystack = `${user.email} ${user.first_name} ${user.last_name} ${user.phone}`.toLowerCase();
+        if (!haystack.includes(qLower)) return false;
+      }
+      if (recentDays > 0 && user.created_at) {
+        const created = new Date(user.created_at);
+        if (Number.isNaN(created.valueOf())) return false;
+        const cutoff = new Date();
+        cutoff.setDate(cutoff.getDate() - recentDays);
+        if (created < cutoff) return false;
+      }
+      return true;
+    });
+
+    filteredUsers.sort((a, b) => {
+      const aTime = a.created_at ? new Date(a.created_at).getTime() : 0;
+      const bTime = b.created_at ? new Date(b.created_at).getTime() : 0;
+      return bTime - aTime;
+    });
+
+    const totalCount = filteredUsers.length;
 
     return NextResponse.json(
-      { success: true, user: { email: user.email, name: `${user.first_name} ${user.last_name}` } },
+      { success: true, users: filteredUsers, total: totalCount },
       { status: 200 }
     );
   } catch (error) {
-    console.error("Admin auth error:", error);
+    console.error("Admin users error:", error);
     return NextResponse.json(
       { success: false, error: "Internal server error" },
       { status: 500 }

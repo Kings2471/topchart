@@ -14,6 +14,7 @@ import {
   register as serverRegister,
   type User as ServerUser,
 } from "@/lib/actions/auth";
+import { isAdmin as checkIsAdmin } from "@/lib/roles";
 
 export interface User {
   id: string;
@@ -22,16 +23,21 @@ export interface User {
   lastName: string;
   phone: string;
   walletBalance: number;
+  role?: string;
   createdAt: string;
 }
 
 interface AuthContextType {
   user: User | null;
   isLoading: boolean;
+  /** True when user.role === 'ADMIN' */
+  isAdmin: boolean;
+  /** True when user.role === 'USER' or unset */
+  isUser: boolean;
   login: (
     email: string,
     password: string
-  ) => Promise<{ success: boolean; error?: string }>;
+  ) => Promise<{ success: boolean; error?: string; user?: User }>;
   register: (data: RegisterData) => Promise<{ success: boolean; error?: string }>;
   logout: () => Promise<void>;
   updateBalance: (newBalance: number) => void;
@@ -56,6 +62,7 @@ function mapServerUser(serverUser: ServerUser): User {
     lastName: serverUser.last_name,
     phone: serverUser.phone,
     walletBalance: Number(serverUser.wallet_balance),
+    role: (serverUser as any).role,
     createdAt: serverUser.created_at,
   };
 }
@@ -145,9 +152,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const result = await response.json();
 
       if (result.success && result.user) {
-        // Set user immediately from server response
-        setUser(mapServerUser(result.user));
-        return { success: true };
+        const u = mapServerUser(result.user);
+        setUser(u);
+        return { success: true, user: u };
       }
 
       return { success: false, error: result.error || "Login failed" };
@@ -214,9 +221,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser({ ...user, walletBalance: newBalance });
   };
 
+  const isAdmin = checkIsAdmin(user?.role);
+  const isUser = !isAdmin && !!user;
+
   return (
     <AuthContext.Provider
-      value={{ user, isLoading, login, register, logout, updateBalance, refreshUser }}
+      value={{
+        user,
+        isLoading,
+        isAdmin,
+        isUser,
+        login,
+        register,
+        logout,
+        updateBalance,
+        refreshUser,
+      }}
     >
       {children}
     </AuthContext.Provider>

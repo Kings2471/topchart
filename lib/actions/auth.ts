@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
 import { sql } from "@/lib/db";
+import { ROLES } from "@/lib/roles";
 
 export interface User {
   id: string;
@@ -14,6 +15,7 @@ export interface User {
   last_name: string;
   wallet_balance: number;
   is_verified: boolean;
+  role?: string;
   created_at: string;
 }
 
@@ -23,6 +25,44 @@ export interface AuthResult {
   user?: User;
   token?: string;
   expiresAt?: Date;
+}
+
+let _usersRoleColumnCache: boolean | null = null;
+async function usersHasRoleColumn(): Promise<boolean> {
+  if (_usersRoleColumnCache !== null) return _usersRoleColumnCache;
+  try {
+    const rows = await sql`
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'users'
+        AND column_name = 'role'
+      LIMIT 1
+    `;
+    _usersRoleColumnCache = rows.length > 0;
+  } catch {
+    _usersRoleColumnCache = false;
+  }
+  return _usersRoleColumnCache;
+}
+
+let _usersUpdatedAtColumnCache: boolean | null = null;
+async function usersHasUpdatedAtColumn(): Promise<boolean> {
+  if (_usersUpdatedAtColumnCache !== null) return _usersUpdatedAtColumnCache;
+  try {
+    const rows = await sql`
+      SELECT 1
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'users'
+        AND column_name = 'updated_at'
+      LIMIT 1
+    `;
+    _usersUpdatedAtColumnCache = rows.length > 0;
+  } catch {
+    _usersUpdatedAtColumnCache = false;
+  }
+  return _usersUpdatedAtColumnCache;
 }
 
 function shouldUseSecureCookies(): boolean {
@@ -81,11 +121,32 @@ export async function register(formData: {
     // Create user with explicit UUID
     const userId = uuidv4();
     const now = new Date().toISOString();
-    const result = await sql`
-      INSERT INTO users (id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, created_at, updated_at)
-      VALUES (${userId}, ${normalizedEmail}, ${phone}, ${passwordHash}, ${firstName}, ${lastName}, 0.00, false, ${now}, ${now})
-      RETURNING id, email, phone, first_name, last_name, wallet_balance, is_verified, created_at
-    `;
+    const hasRole = await usersHasRoleColumn();
+    const hasUpdatedAt = await usersHasUpdatedAtColumn();
+    const result =
+      hasRole && hasUpdatedAt
+        ? await sql`
+            INSERT INTO users (id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, role, created_at, updated_at)
+            VALUES (${userId}, ${normalizedEmail}, ${phone}, ${passwordHash}, ${firstName}, ${lastName}, 0.00, false, ${ROLES.USER}, ${now}, ${now})
+            RETURNING id, email, phone, first_name, last_name, wallet_balance, is_verified, role, created_at
+          `
+        : hasRole && !hasUpdatedAt
+          ? await sql`
+              INSERT INTO users (id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, role, created_at)
+              VALUES (${userId}, ${normalizedEmail}, ${phone}, ${passwordHash}, ${firstName}, ${lastName}, 0.00, false, ${ROLES.USER}, ${now})
+              RETURNING id, email, phone, first_name, last_name, wallet_balance, is_verified, role, created_at
+            `
+          : !hasRole && hasUpdatedAt
+            ? await sql`
+                INSERT INTO users (id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, created_at, updated_at)
+                VALUES (${userId}, ${normalizedEmail}, ${phone}, ${passwordHash}, ${firstName}, ${lastName}, 0.00, false, ${now}, ${now})
+                RETURNING id, email, phone, first_name, last_name, wallet_balance, is_verified, created_at
+              `
+            : await sql`
+                INSERT INTO users (id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, created_at)
+                VALUES (${userId}, ${normalizedEmail}, ${phone}, ${passwordHash}, ${firstName}, ${lastName}, 0.00, false, ${now})
+                RETURNING id, email, phone, first_name, last_name, wallet_balance, is_verified, created_at
+              `;
 
     const user = result[0] as User;
 
@@ -138,10 +199,20 @@ export async function login(formData: {
     const normalizedEmail = email.toLowerCase();
     
     // Find user by email
-    const result = await sql`
-      SELECT id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, created_at
-      FROM users WHERE email = ${normalizedEmail}
-    `;
+    // Prefer selecting role directly. If the column doesn't exist, fall back.
+    // This avoids false negatives when information_schema access is restricted.
+    let result: any[];
+    try {
+      result = await sql`
+        SELECT id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, role, created_at
+        FROM users WHERE email = ${normalizedEmail}
+      `;
+    } catch {
+      result = await sql`
+        SELECT id, email, phone, password_hash, first_name, last_name, wallet_balance, is_verified, created_at
+        FROM users WHERE email = ${normalizedEmail}
+      `;
+    }
 
     if (result.length === 0) {
       return { success: false, error: "Invalid email or password" };
@@ -176,6 +247,7 @@ export async function login(formData: {
       last_name: user.last_name,
       wallet_balance: Number(user.wallet_balance),
       is_verified: user.is_verified,
+      role: (user as any).role,
       created_at: user.created_at,
     };
 
@@ -214,15 +286,30 @@ export async function getCurrentUser(): Promise<User | null> {
     }
 
     // Get session with user data
-    const result = await sql`
-      SELECT 
-        u.id, u.email, u.phone, u.first_name, u.last_name, 
-        u.wallet_balance, u.is_verified, u.created_at,
-        s.expires_at
-      FROM auth_sessions s
-      JOIN users u ON s.user_id::text = u.id::text
-      WHERE s.token::text = ${token} AND s.expires_at > NOW()
-    `;
+    // Prefer selecting role directly. If the column doesn't exist, fall back.
+    // This avoids false negatives when information_schema access is restricted.
+    let result: any[];
+    try {
+      result = await sql`
+        SELECT 
+          u.id, u.email, u.phone, u.first_name, u.last_name, 
+          u.wallet_balance, u.is_verified, u.role, u.created_at,
+          s.expires_at
+        FROM auth_sessions s
+        JOIN users u ON s.user_id::text = u.id::text
+        WHERE s.token::text = ${token} AND s.expires_at > NOW()
+      `;
+    } catch {
+      result = await sql`
+        SELECT 
+          u.id, u.email, u.phone, u.first_name, u.last_name, 
+          u.wallet_balance, u.is_verified, u.created_at,
+          s.expires_at
+        FROM auth_sessions s
+        JOIN users u ON s.user_id::text = u.id::text
+        WHERE s.token::text = ${token} AND s.expires_at > NOW()
+      `;
+    }
 
     if (result.length === 0) {
       // Session expired or invalid, delete it
@@ -240,6 +327,7 @@ export async function getCurrentUser(): Promise<User | null> {
       last_name: user.last_name,
       wallet_balance: Number(user.wallet_balance),
       is_verified: user.is_verified,
+      role: (user as any).role,
       created_at: user.created_at,
     };
   } catch (error) {

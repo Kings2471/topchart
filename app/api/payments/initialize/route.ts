@@ -23,8 +23,8 @@ export async function POST(request: NextRequest) {
     const sessions = await sql`
       SELECT s.user_id, u.email, u.first_name, u.last_name
       FROM auth_sessions s
-      JOIN users u ON s.user_id::text = u.id::text
-      WHERE s.token::text = ${sessionToken}
+      JOIN users u ON s.user_id = u.id
+      WHERE s.token = ${sessionToken}
         AND s.expires_at > NOW()
     `;
 
@@ -36,7 +36,17 @@ export async function POST(request: NextRequest) {
     }
 
     const user = sessions[0];
-    const body = await request.json();
+    
+    let body;
+    try {
+      body = await request.json();
+    } catch (error) {
+      return NextResponse.json(
+        { success: false, error: "Invalid request body" },
+        { status: 400 }
+      );
+    }
+    
     const { amount } = body;
 
     // Validate amount
@@ -54,31 +64,99 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Calculate surcharge based on amount:
+    // - < GH₵10   => GH₵0.20
+    // - GH₵10–30  => GH₵0.50
+    // - > GH₵30   => GH₵1.00
+    let surcharge = 0;
+    if (amount < 10) {
+      surcharge = 0.2;
+    } else if (amount >= 10 && amount <= 30) {
+      surcharge = 0.5;
+    } else if (amount > 30) {
+      surcharge = 1.0;
+    }
+    const chargeAmount = amount + surcharge;
+
     // Generate unique reference
     const reference = generatePaystackReference();
 
     // Convert to pesewas (Paystack uses smallest currency unit)
-    const amountInPesewas = Math.round(amount * 100);
+    const amountInPesewas = Math.round(chargeAmount * 100);
 
     // Get the callback URL
     const baseUrl = request.headers.get("origin") || process.env.NEXT_PUBLIC_APP_URL || "";
     const callbackUrl = `${baseUrl}/dashboard?payment=callback&reference=${reference}`;
 
-    // Create pending transaction in database
+    // Ensure wallet exists (transactions.walletId has FK to wallets.id)
+    const userIdText = String(user.user_id);
+    let walletId: string;
+    const existingWallet = await sql`
+      SELECT id FROM wallets WHERE "userId" = ${userIdText} LIMIT 1
+    `;
+    if (existingWallet.length > 0) {
+      walletId = existingWallet[0].id as string;
+    } else {
+      walletId = `WALLET_${generatePaystackReference()}`;
+      await sql`
+        INSERT INTO wallets (
+          id,
+          "userId",
+          currency,
+          status,
+          "availableBalance",
+          "pendingBalance",
+          "createdAt",
+          "updatedAt"
+        ) VALUES (
+          ${walletId},
+          ${userIdText},
+          'GHS',
+          'ACTIVE',
+          0,
+          0,
+          NOW(),
+          NOW()
+        )
+      `;
+    }
+
+    // Create pending transaction in database (uses existing transactions schema)
+    const txId = generatePaystackReference(); // reuse reference-style generator for a unique text id
+    const nowIso = new Date().toISOString();
     await sql`
       INSERT INTO transactions (
-        user_id, type, amount, status, description, reference, metadata
+        id,
+        type,
+        status,
+        amount,
+        currency,
+        "walletId",
+        "userId",
+        reference,
+        source,
+        metadata,
+        "createdAt",
+        "updatedAt"
       ) VALUES (
-        ${user.user_id},
-        'deposit',
+        ${txId},
+        'DEPOSIT',
+        'PENDING',
         ${amount},
-        'pending',
-        'Wallet funding via Paystack',
+        'GHS',
+        ${walletId},
+        ${userIdText},
         ${reference},
+        'PAYSTACK',
         ${JSON.stringify({
           payment_method: "paystack",
-          initiated_at: new Date().toISOString(),
-        })}
+          initiated_at: nowIso,
+          base_amount: amount,
+          surcharge,
+          charge_amount: chargeAmount,
+        })}::jsonb,
+        ${nowIso},
+        ${nowIso}
       )
     `;
 
@@ -99,8 +177,11 @@ export async function POST(request: NextRequest) {
       // Update transaction status to failed
       await sql`
         UPDATE transactions
-        SET status = 'failed',
-            metadata = metadata || ${JSON.stringify({ error: result.error })}::jsonb
+        SET status = 'FAILED',
+            "updatedAt" = NOW(),
+            metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
+              error: result.error,
+            })}::jsonb
         WHERE reference = ${reference}
       `;
 
@@ -113,7 +194,8 @@ export async function POST(request: NextRequest) {
     // Update transaction with Paystack access code
     await sql`
       UPDATE transactions
-      SET metadata = metadata || ${JSON.stringify({
+      SET "updatedAt" = NOW(),
+          metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
         paystack_access_code: result.data?.access_code,
       })}::jsonb
       WHERE reference = ${reference}
@@ -129,8 +211,9 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error("Payment initialization error:", error);
+    const errorMessage = error instanceof Error ? error.message : "Failed to initialize payment";
     return NextResponse.json(
-      { success: false, error: "Failed to initialize payment" },
+      { success: false, error: errorMessage },
       { status: 500 }
     );
   }

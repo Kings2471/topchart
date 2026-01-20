@@ -26,10 +26,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Verify the session
+    // Verify the session (use auth_sessions, same as main auth flow)
     const sessions = await sql`
       SELECT s.user_id
-      FROM sessions s
+      FROM auth_sessions s
       WHERE s.token = ${sessionToken}
         AND s.expires_at > NOW()
     `;
@@ -45,7 +45,7 @@ export async function GET(request: NextRequest) {
 
     // Check if transaction exists and belongs to user
     const existingTx = await sql`
-      SELECT id, status, amount, user_id
+      SELECT id, status, amount, "userId"
       FROM transactions
       WHERE reference = ${reference}
     `;
@@ -57,10 +57,10 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const transaction = existingTx[0];
+    const transaction = existingTx[0] as any;
 
     // Verify ownership
-    if (transaction.user_id !== userId) {
+    if (transaction.userId !== userId) {
       return NextResponse.json(
         { success: false, error: "Unauthorized" },
         { status: 403 }
@@ -68,7 +68,7 @@ export async function GET(request: NextRequest) {
     }
 
     // If already processed successfully, return current status
-    if (transaction.status === "success") {
+    if (transaction.status === "SUCCESS") {
       return NextResponse.json({
         success: true,
         data: {
@@ -108,8 +108,9 @@ export async function GET(request: NextRequest) {
       await sql`
         WITH updated_tx AS (
           UPDATE transactions
-          SET status = 'success',
-              metadata = metadata || ${JSON.stringify({
+          SET status = 'SUCCESS',
+              "updatedAt" = NOW(),
+              metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
                 verified_at: new Date().toISOString(),
                 paystack_id: paystackData.id,
                 paid_at: paystackData.paid_at,
@@ -118,12 +119,12 @@ export async function GET(request: NextRequest) {
                 customer_email: paystackData.customer.email,
               })}::jsonb
           WHERE reference = ${reference}
-            AND status != 'success'
-          RETURNING user_id, amount
+            AND status != 'SUCCESS'
+          RETURNING "userId", amount
         )
         UPDATE users
         SET wallet_balance = wallet_balance + (SELECT amount FROM updated_tx)
-        WHERE id = (SELECT user_id FROM updated_tx)
+        WHERE id::text = (SELECT "userId" FROM updated_tx)
       `;
 
       // Get updated balance
@@ -145,8 +146,9 @@ export async function GET(request: NextRequest) {
       // Update transaction status
       await sql`
         UPDATE transactions
-        SET status = 'failed',
-            metadata = metadata || ${JSON.stringify({
+        SET status = 'FAILED',
+            "updatedAt" = NOW(),
+            metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
               verified_at: new Date().toISOString(),
               paystack_status: paystackStatus,
               gateway_response: paystackData.gateway_response,

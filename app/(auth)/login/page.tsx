@@ -5,11 +5,12 @@ import { useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { useAuth } from "@/lib/auth-context"
+import { isAdmin } from "@/lib/roles"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { AlertCircle, Eye, EyeOff, Loader2, Zap } from "lucide-react"
+import { AlertCircle, Eye, EyeOff, Loader2, Shield, Zap } from "lucide-react"
 
 export default function LoginPage() {
   const router = useRouter()
@@ -29,7 +30,8 @@ export default function LoginPage() {
       const result = await login(email, password)
 
       if (result.success) {
-        router.replace("/dashboard")
+        const destination = result.user && isAdmin(result.user.role) ? "/admin" : "/dashboard"
+        router.replace(destination)
       } else {
         setError(result.error || "Login failed")
         setIsLoading(false)
@@ -124,6 +126,12 @@ export default function LoginPage() {
                 Don&apos;t have an account?{" "}
                 <Link href="/register" className="text-primary hover:underline font-medium">
                   Create one
+                </Link>
+              </p>
+              <p className="text-sm text-center text-muted-foreground">
+                <Link href="/admin/login" className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-foreground font-medium">
+                  <Shield className="w-4 h-4" />
+                  Admin? Sign in here
                 </Link>
               </p>
             </CardFooter>

@@ -11,14 +11,14 @@ export default function AuthLayout({
 }: {
   children: React.ReactNode
 }) {
-  const { user, isLoading } = useAuth()
+  const { user, isLoading, isAdmin } = useAuth()
   const router = useRouter()
 
   useEffect(() => {
     if (!isLoading && user) {
-      router.push("/dashboard")
+      router.push(isAdmin ? "/admin" : "/dashboard")
     }
-  }, [user, isLoading, router])
+  }, [user, isLoading, isAdmin, router])
 
   if (isLoading) {
     return (

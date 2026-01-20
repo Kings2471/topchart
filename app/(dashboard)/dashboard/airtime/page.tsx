@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useAuth } from "@/lib/auth-context"
 import {
   Dialog,
   DialogContent,
@@ -23,6 +24,7 @@ type Step = "form" | "confirm" | "processing" | "success" | "failed"
 
 export default function AirtimePage() {
   const router = useRouter()
+  const { user: authUser, refreshUser } = useAuth()
   const [selectedNetwork, setSelectedNetwork] = useState<Network | null>(null)
   const [phone, setPhone] = useState("")
   const [amount, setAmount] = useState("")
@@ -32,23 +34,8 @@ export default function AirtimePage() {
   const [user, setUser] = useState<any>(null)
 
   useEffect(() => {
-    async function loadUser() {
-      try {
-        const response = await fetch('/api/auth/me')
-        const result = await response.json()
-        if (result.success) {
-          setUser(result.user)
-        } else {
-          setUser(null)
-        }
-      } catch (error) {
-        console.error('Failed to load user:', error)
-        setUser(null)
-      }
-    }
-    
-    loadUser()
-  }, [])
+    setUser(authUser)
+  }, [authUser])
 
   useEffect(() => {
     if (phone.length >= 4) {
@@ -114,12 +101,7 @@ export default function AirtimePage() {
       
       if (result.success) {
         setStep("success")
-        // Refresh user data to get updated balance
-        const userResponse = await fetch('/api/auth/me')
-        const userResult = await userResponse.json()
-        if (userResult.success) {
-          setUser(userResult.user)
-        }
+        await refreshUser()
       } else {
         setStep("failed")
         setError(result.error || "Purchase failed")

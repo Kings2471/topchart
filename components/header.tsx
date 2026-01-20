@@ -45,9 +45,16 @@ export function Header() {
         {/* Desktop Auth Buttons */}
         <div className="hidden items-center gap-3 md:flex">
           {user ? (
-            <Button asChild>
-              <Link href="/dashboard">Dashboard</Link>
-            </Button>
+            <>
+              <Button variant="outline" asChild>
+                <Link href="/dashboard">Dashboard</Link>
+              </Button>
+              {user.role === "ADMIN" && (
+                <Button asChild>
+                  <Link href="/admin">Admin</Link>
+                </Button>
+              )}
+            </>
           ) : (
             <>
               <Button variant="ghost" asChild>
@@ -85,9 +92,16 @@ export function Header() {
               </nav>
               <div className="flex flex-col gap-3 pt-4 border-t">
                 {user ? (
-                  <Button asChild onClick={() => setIsOpen(false)}>
-                    <Link href="/dashboard">Dashboard</Link>
-                  </Button>
+                  <>
+                    <Button asChild onClick={() => setIsOpen(false)}>
+                      <Link href="/dashboard">Dashboard</Link>
+                    </Button>
+                    {user.role === "ADMIN" && (
+                      <Button asChild onClick={() => setIsOpen(false)}>
+                        <Link href="/admin">Admin</Link>
+                      </Button>
+                    )}
+                  </>
                 ) : (
                   <>
                     <Button variant="outline" asChild onClick={() => setIsOpen(false)}>

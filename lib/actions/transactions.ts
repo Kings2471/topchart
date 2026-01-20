@@ -50,11 +50,74 @@ export async function fundWallet(
     }
 
     const reference = generateReference("DEP");
+    const nowIso = new Date().toISOString();
 
-    // Create transaction record
+    // Ensure wallet exists
+    const userIdText = String(user.id);
+    let walletId: string;
+    const existingWallet = await sql`
+      SELECT id FROM wallets WHERE "userId" = ${userIdText} LIMIT 1
+    `;
+    if (existingWallet.length > 0) {
+      walletId = existingWallet[0].id as string;
+    } else {
+      walletId = `WALLET_${generateReference("W")}`;
+      await sql`
+        INSERT INTO wallets (
+          id,
+          "userId",
+          currency,
+          status,
+          "availableBalance",
+          "pendingBalance",
+          "createdAt",
+          "updatedAt"
+        ) VALUES (
+          ${walletId},
+          ${userIdText},
+          'GHS',
+          'ACTIVE',
+          0,
+          0,
+          NOW(),
+          NOW()
+        )
+      `;
+    }
+    
+    // Create transaction record (align with current transactions schema)
     const result = await sql`
-      INSERT INTO transactions (user_id, type, amount, status, reference, description, payment_method)
-      VALUES (${user.id}, 'deposit', ${amount}, 'success', ${reference}, ${"Wallet funding via " + paymentMethod}, ${paymentMethod})
+      INSERT INTO transactions (
+        "id",
+        "type",
+        "status",
+        "amount",
+        "currency",
+        "walletId",
+        "userId",
+        "reference",
+        "source",
+        "metadata",
+        "createdAt",
+        "updatedAt"
+      )
+      VALUES (
+        ${generateReference("TX")},
+        'DEPOSIT',
+        'SUCCESS',
+        ${amount},
+        'GHS',
+        ${walletId},
+        ${userIdText},
+        ${reference},
+        ${paymentMethod.toUpperCase()},
+        ${JSON.stringify({
+          description: "Wallet funding via " + paymentMethod,
+          payment_method: paymentMethod,
+        })}::jsonb,
+        ${nowIso},
+        ${nowIso}
+      )
       RETURNING *
     `;
 
@@ -63,7 +126,12 @@ export async function fundWallet(
     
     if (!walletResult.success) {
       // Mark transaction as failed
-      await sql`UPDATE transactions SET status = 'failed' WHERE reference = ${reference}`;
+      await sql`
+        UPDATE transactions
+        SET status = 'FAILED',
+            "updatedAt" = NOW()
+        WHERE reference = ${reference}
+      `;
       return { success: false, error: walletResult.error };
     }
 
@@ -95,19 +163,88 @@ export async function purchaseAirtime(
     }
 
     const reference = generateReference("AIR");
+    const nowIso = new Date().toISOString();
 
-    // Create transaction record
+    // Ensure wallet exists
+    const userIdText = String(user.id);
+    let walletId: string;
+    const existingWallet = await sql`
+      SELECT id FROM wallets WHERE "userId" = ${userIdText} LIMIT 1
+    `;
+    if (existingWallet.length > 0) {
+      walletId = existingWallet[0].id as string;
+    } else {
+      walletId = `WALLET_${generateReference("W")}`;
+      await sql`
+        INSERT INTO wallets (
+          id,
+          "userId",
+          currency,
+          status,
+          "availableBalance",
+          "pendingBalance",
+          "createdAt",
+          "updatedAt"
+        ) VALUES (
+          ${walletId},
+          ${userIdText},
+          'GHS',
+          'ACTIVE',
+          0,
+          0,
+          NOW(),
+          NOW()
+        )
+      `;
+    }
+    
+    // Create transaction record (start as PENDING until admin confirms)
     const result = await sql`
-      INSERT INTO transactions (user_id, type, amount, status, reference, description, network, phone_number)
-      VALUES (${user.id}, 'airtime', ${amount}, 'success', ${reference}, ${`${network} Airtime - ₦${amount.toLocaleString()}`}, ${network}, ${phoneNumber})
+      INSERT INTO transactions (
+        "id",
+        "type",
+        "status",
+        "amount",
+        "currency",
+        "walletId",
+        "userId",
+        "reference",
+        "source",
+        "metadata",
+        "createdAt",
+        "updatedAt"
+      )
+      VALUES (
+        ${generateReference("TX")},
+        'AIRTIME',
+        'PENDING',
+        ${amount},
+        'GHS',
+        ${walletId},
+        ${userIdText},
+        ${reference},
+        'WALLET',
+        ${JSON.stringify({
+          description: `${network} Airtime - ₵${amount.toLocaleString()}`,
+          network,
+          phoneNumber,
+        })}::jsonb,
+        ${nowIso},
+        ${nowIso}
+      )
       RETURNING *
     `;
 
-    // Deduct from wallet
+    // Deduct from wallet immediately; status will be updated to SUCCESS by admin
     const walletResult = await updateWalletBalance(user.id, amount, "subtract");
     
     if (!walletResult.success) {
-      await sql`UPDATE transactions SET status = 'failed' WHERE reference = ${reference}`;
+      await sql`
+        UPDATE transactions
+        SET status = 'FAILED',
+            "updatedAt" = NOW()
+        WHERE reference = ${reference}
+      `;
       return { success: false, error: walletResult.error };
     }
 
@@ -140,11 +277,76 @@ export async function purchaseData(
     }
 
     const reference = generateReference("DAT");
+    const nowIso = new Date().toISOString();
 
-    // Create transaction record
+    // Ensure wallet exists
+    const userIdText = String(user.id);
+    let walletId: string;
+    const existingWallet = await sql`
+      SELECT id FROM wallets WHERE "userId" = ${userIdText} LIMIT 1
+    `;
+    if (existingWallet.length > 0) {
+      walletId = existingWallet[0].id as string;
+    } else {
+      walletId = `WALLET_${generateReference("W")}`;
+      await sql`
+        INSERT INTO wallets (
+          id,
+          "userId",
+          currency,
+          status,
+          "availableBalance",
+          "pendingBalance",
+          "createdAt",
+          "updatedAt"
+        ) VALUES (
+          ${walletId},
+          ${userIdText},
+          'GHS',
+          'ACTIVE',
+          0,
+          0,
+          NOW(),
+          NOW()
+        )
+      `;
+    }
+    
+    // Create transaction record (start as PENDING until admin confirms)
     const result = await sql`
-      INSERT INTO transactions (user_id, type, amount, status, reference, description, network, phone_number, data_plan)
-      VALUES (${user.id}, 'data', ${amount}, 'success', ${reference}, ${`${network} Data - ${dataPlan}`}, ${network}, ${phoneNumber}, ${dataPlan})
+      INSERT INTO transactions (
+        "id",
+        "type",
+        "status",
+        "amount",
+        "currency",
+        "walletId",
+        "userId",
+        "reference",
+        "source",
+        "metadata",
+        "createdAt",
+        "updatedAt"
+      )
+      VALUES (
+        ${generateReference("TX")},
+        'DATA',
+        'PENDING',
+        ${amount},
+        'GHS',
+        ${walletId},
+        ${userIdText},
+        ${reference},
+        'WALLET',
+        ${JSON.stringify({
+          description: `${network} Data - ${dataPlan}`,
+          network,
+          phoneNumber,
+          dataPlan,
+        })}::jsonb,
+        ${nowIso},
+        ${nowIso}
+      )
       RETURNING *
     `;
 
@@ -152,7 +354,12 @@ export async function purchaseData(
     const walletResult = await updateWalletBalance(user.id, amount, "subtract");
     
     if (!walletResult.success) {
-      await sql`UPDATE transactions SET status = 'failed' WHERE reference = ${reference}`;
+      await sql`
+        UPDATE transactions
+        SET status = 'FAILED',
+            "updatedAt" = NOW()
+        WHERE reference = ${reference}
+      `;
       return { success: false, error: walletResult.error };
     }
 
@@ -205,14 +412,9 @@ export async function getTransactionByReference(
   reference: string
 ): Promise<Transaction | null> {
   try {
-    const user = await getCurrentUser();
-    if (!user) {
-      return null;
-    }
-
     const result = await sql`
       SELECT * FROM transactions 
-      WHERE user_id = ${user.id} AND reference = ${reference}
+      WHERE reference = ${reference}
     `;
 
     if (result.length === 0) {
@@ -223,5 +425,43 @@ export async function getTransactionByReference(
   } catch (error) {
     console.error("Get transaction error:", error);
     return null;
+  }
+}
+
+export async function confirmPurchase(reference: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const tx = await sql`
+      SELECT type, status, amount
+      FROM transactions
+      WHERE reference = ${reference}
+      LIMIT 1
+    `;
+
+    if (tx.length === 0) {
+      return { success: false, error: "Transaction not found" };
+    }
+
+    const row = tx[0] as any;
+    if (row.type !== "AIRTIME" && row.type !== "DATA") {
+      return { success: false, error: "Not an airtime or data transaction" };
+    }
+
+    if (row.status !== "PENDING") {
+      return { success: false, error: "Transaction is not pending" };
+    }
+
+    await sql`
+      UPDATE transactions
+      SET status = 'SUCCESS',
+          metadata = COALESCE(metadata, '{}'::jsonb) || ${JSON.stringify({
+            confirmed_at: new Date().toISOString(),
+          })}::jsonb
+      WHERE reference = ${reference}
+    `;
+
+    return { success: true };
+  } catch (error) {
+    console.error("Confirm purchase error:", error);
+    return { success: false, error: "Failed to confirm purchase" };
   }
 }

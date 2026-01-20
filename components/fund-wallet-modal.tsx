@@ -229,7 +229,9 @@ export function FundWalletModal({ open, onOpenChange, pendingReference }: FundWa
             <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
               <Loader2 className="w-8 h-8 text-primary animate-spin" />
             </div>
-            <h3 className="text-lg font-semibold mb-2">Redirecting to Paystack</h3>
+            <DialogTitle className="text-lg font-semibold mb-2">
+              Redirecting to Paystack
+            </DialogTitle>
             <p className="text-sm text-muted-foreground mb-4">
               Please wait while we redirect you to complete your payment...
             </p>
@@ -247,7 +249,9 @@ export function FundWalletModal({ open, onOpenChange, pendingReference }: FundWa
             <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-4">
               <Loader2 className="w-8 h-8 text-primary animate-spin" />
             </div>
-            <h3 className="text-lg font-semibold mb-2">Verifying Payment</h3>
+            <DialogTitle className="text-lg font-semibold mb-2">
+              Verifying Payment
+            </DialogTitle>
             <p className="text-sm text-muted-foreground">
               Please wait while we verify your payment...
             </p>
@@ -264,7 +268,9 @@ export function FundWalletModal({ open, onOpenChange, pendingReference }: FundWa
             <div className="w-16 h-16 rounded-full bg-green-500/10 flex items-center justify-center mb-4">
               <CheckCircle2 className="w-8 h-8 text-green-500" />
             </div>
-            <h3 className="text-lg font-semibold mb-2">Payment Successful!</h3>
+            <DialogTitle className="text-lg font-semibold mb-2">
+              Payment Successful!
+            </DialogTitle>
             <p className="text-sm text-muted-foreground mb-2">
               Your wallet has been credited successfully.
             </p>
@@ -284,7 +290,9 @@ export function FundWalletModal({ open, onOpenChange, pendingReference }: FundWa
             <div className="w-16 h-16 rounded-full bg-destructive/10 flex items-center justify-center mb-4">
               <AlertCircle className="w-8 h-8 text-destructive" />
             </div>
-            <h3 className="text-lg font-semibold mb-2">Payment Failed</h3>
+            <DialogTitle className="text-lg font-semibold mb-2">
+              Payment Failed
+            </DialogTitle>
             <p className="text-sm text-muted-foreground mb-2">
               {error || "Something went wrong. Please try again."}
             </p>

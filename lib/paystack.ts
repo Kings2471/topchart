@@ -1,7 +1,11 @@
 import crypto from "crypto";
 
-const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY!;
+const PAYSTACK_SECRET_KEY = process.env.PAYSTACK_SECRET_KEY;
 const PAYSTACK_BASE_URL = "https://api.paystack.co";
+
+if (!PAYSTACK_SECRET_KEY) {
+  console.error("PAYSTACK_SECRET_KEY environment variable is not set");
+}
 
 export interface PaystackInitializeResponse {
   status: boolean;
@@ -85,6 +89,10 @@ export async function initializePaystackTransaction(
   callbackUrl?: string
 ): Promise<{ success: boolean; data?: PaystackInitializeResponse["data"]; error?: string }> {
   try {
+    if (!PAYSTACK_SECRET_KEY) {
+      return { success: false, error: "Paystack configuration error - secret key not set" };
+    }
+
     const response = await fetch(`${PAYSTACK_BASE_URL}/transaction/initialize`, {
       method: "POST",
       headers: {

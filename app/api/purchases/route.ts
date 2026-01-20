@@ -33,21 +33,83 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const inferredType =
+      typeof planName === "string" && planName.toLowerCase().includes("airtime")
+        ? "AIRTIME"
+        : "DATA";
+
     // Create transaction
-    const reference = `DATA_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    const reference = `${inferredType}_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
     
+    // Ensure wallet exists
+    let walletId: string;
+    const existingWallet = await sql`
+      SELECT id FROM wallets WHERE "userId" = ${String(userId)} LIMIT 1
+    `;
+    if (existingWallet.length > 0) {
+      walletId = existingWallet[0].id as string;
+    } else {
+      walletId = `WALLET_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`.toUpperCase();
+      await sql`
+        INSERT INTO wallets (
+          id,
+          "userId",
+          currency,
+          status,
+          "availableBalance",
+          "pendingBalance",
+          "createdAt",
+          "updatedAt"
+        ) VALUES (
+          ${walletId},
+          ${String(userId)},
+          'GHS',
+          'ACTIVE',
+          0,
+          0,
+          NOW(),
+          NOW()
+        )
+      `;
+    }
+
     await sql`
       INSERT INTO transactions (
-        id, user_id, type, amount, status, description, reference,
-        network, phone_number, data_plan, payment_method, created_at
+        "id",
+        "type",
+        "status",
+        "amount",
+        "currency",
+        "walletId",
+        "userId",
+        "reference",
+        "source",
+        "metadata",
+        "createdAt",
+        "updatedAt"
       ) VALUES (
-        gen_random_uuid(), ${userId}, 'data', ${planPrice}, 'success', 
-        'Data bundle purchase: ${planName} ${planSize}', ${reference},
-        ${networkId}, ${phone}, '${planName} ${planSize}', 'wallet', NOW()
+        gen_random_uuid(),
+        ${inferredType},
+        'PENDING',
+        ${planPrice},
+        'GHS',
+        ${walletId},
+        ${String(userId)},
+        ${reference},
+        'WALLET',
+        ${JSON.stringify({
+          description: `${inferredType === "AIRTIME" ? "Airtime" : "Data bundle"} purchase: ${planName} ${planSize}`,
+          networkId,
+          network: networkName,
+          phoneNumber: phone,
+          plan: `${planName} ${planSize}`,
+        })}::jsonb,
+        NOW(),
+        NOW()
       )
     `;
 
-    // Update user wallet balance
+    // Deduct user wallet balance immediately while status is PENDING
     await sql`
       UPDATE users 
       SET wallet_balance = wallet_balance - ${planPrice}
@@ -57,7 +119,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { 
         success: true, 
-        message: "Data bundle purchased successfully",
+        message: "Purchase submitted for processing",
         transaction: {
           reference,
           amount: planPrice,
